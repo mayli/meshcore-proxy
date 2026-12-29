@@ -89,6 +89,7 @@ With none enabled the bot exits before opening a connection.
 | `TEST_BOT_LOCATION` | unset | Optional bot latitude,longitude in decimal degrees for distance replies |
 | `TEST_BOT_FROM` | unset | Origin label on every reply, e.g. `SJC` gives `📡 Copy @[Alice] from SJC!` even without GPS. |
 | `TEST_BOT_DISTANCE_SUFFIX` | unset | Text after a measured distance, e.g. `"to SJC"` gives `📍 4.3 mi to SJC`. Omitted for `N/A`. |
+| `TEST_BOT_DELAY` | `0s` | Randomize the delay between this duration and twice its value. For example, `2s` waits 2–4 seconds. Maximum setting is `10s`. |
 | `TEST_BOT_COOLDOWN` | `30s` | Minimum time between reply attempts across all senders |
 
 The bot accepts plain channel messages such as `Alice: tEsT`, ignoring
@@ -116,6 +117,18 @@ journalctl --user -u meshcore-bot.service -f
 Use `systemctl --user restart meshcore-bot.service` after editing the config.
 For foreground channel logging only, run `LOG_MESSAGES=true ./meshcore-bot`
 with the default mux address.
+
+### Checking delivery
+
+The radio accepts a send command before transmitting. The bot logs an
+estimated Observer packet hash for each accepted reply using the channel
+key already returned by the slot lookup. Search the hash in an independent
+observer to check reception. For 30 seconds or until the next reply, the bot
+also watches raw RF logs for a matching relay and logs the hop count and path.
+Hearing a relay confirms forwarding. Delivery to the sender is still unknown.
+No local relay can also mean the radio missed a repeat. There are no
+automatic retransmissions. Other clients on the same mux do not receive
+a copy of locally sent channel text.
 
 ## Optional LetsMesh observer
 

@@ -2,8 +2,10 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"log"
+	"math/rand/v2"
 	"net"
 	"os"
 	"strconv"
@@ -21,7 +23,7 @@ type bot struct {
 	from                    string
 	channels, direct, reply bool
 	channel                 string
-	cooldown                time.Duration
+	cooldown, delay         time.Duration
 	nextReply               time.Time
 }
 
@@ -30,6 +32,8 @@ type session struct {
 	net.Conn
 	pending bool
 	self    string
+	watch   string
+	expiry  *time.Timer
 }
 
 // Pushes may arrive during any transaction, including the final empty sync.
@@ -44,9 +48,7 @@ func (s *session) request(p ...byte) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		if r[0] == 0x83 {
-			s.pending = true
-		}
+		s.push(r)
 		if r[0] < 0x80 {
 			return r, nil
 		}
@@ -70,6 +72,14 @@ func (b *bot) testReply(m protocol.Message, received time.Time, distance string)
 	return fmt.Sprintf("%s ⏱️ ~%.1fs", text, age.Seconds())
 }
 
+func channelName(r []byte, slot byte) string {
+	if len(r) < 34 || r[0] != 0x12 || r[1] != slot {
+		return ""
+	}
+	name, _, _ := strings.Cut(string(r[2:34]), "\x00")
+	return name
+}
+
 func (s *session) handle(m protocol.Message) error {
 	received := time.Now()
 	if m.Direct {
@@ -82,7 +92,7 @@ func (s *session) handle(m protocol.Message) error {
 	validSender := sender != "" && len(sender) <= 32 && utf8.ValidString(sender) &&
 		strings.IndexFunc(sender, unicode.IsControl) < 0 && !strings.ContainsAny(sender, "]\u2028\u2029")
 	distance, isTest := s.testDistance(m.Text)
-	candidate := s.reply && m.Type == 0 && validSender && !strings.EqualFold(sender, s.self) &&
+	candidate := s.reply && m.Type == 0 && validSender && !strings.EqualFold(sender, strings.TrimSpace(s.self)) &&
 		isTest && !received.Before(s.nextReply)
 	if !s.channels && !candidate {
 		return nil
@@ -91,27 +101,39 @@ func (s *session) handle(m protocol.Message) error {
 	if err != nil {
 		return err
 	}
-	name := ""
-	if len(r) >= 34 && r[0] == 0x12 && r[1] == m.Slot {
-		name, _, _ = strings.Cut(string(r[2:34]), "\x00")
-	}
+	name := channelName(r, m.Slot)
 	if s.channels {
 		log.Printf("RX channel=%q slot=%d from=%q time=%s type=%d %s text=%q", name, m.Slot, m.Sender, m.Time.Format(time.RFC3339), m.Type, m.Signal(), m.Text)
 	}
 	if !candidate || name != s.channel {
 		return nil
 	}
+	// Other bots and repeaters may be transmitting immediately after a test.
+	if s.delay > 0 {
+		time.Sleep(s.delay + rand.N(s.delay))
+		check, err := s.request(0x1f, m.Slot)
+		if err != nil {
+			return err
+		}
+		if channelName(check, m.Slot) != name || !bytes.Equal(check[34:], r[34:]) {
+			log.Printf("skipping test reply: channel slot %d changed", m.Slot)
+			return nil
+		}
+	}
 	now := time.Now()
 	s.nextReply = now.Add(s.cooldown)
 	text := s.testReply(m, received, distance)
-	r, err = s.request(protocol.ChannelText(m.Slot, text, now)...)
+	cmd := protocol.ChannelText(m.Slot, text, now)
+	id := replyID(r, cmd, s.self)
+	r, err = s.request(cmd...)
 	if err != nil {
 		return err
 	}
 	if r[0] != 0 {
 		log.Printf("reply failed: response 0x%02x", r[0])
 	} else {
-		log.Printf("sent test reply on %q", name)
+		log.Printf("radio accepted test reply on %q hash=%s", name, id)
+		s.track(id)
 	}
 	return nil
 }
@@ -119,6 +141,11 @@ func (s *session) handle(m protocol.Message) error {
 func (b *bot) run(c net.Conn) error {
 	defer c.Close()
 	s := session{bot: b, Conn: c, pending: true}
+	defer func() {
+		if s.expiry != nil {
+			s.expiry.Stop()
+		}
+	}()
 	r, err := s.request(0x16, 3) // request V3 messages with SNR
 	if err != nil {
 		return err
@@ -134,8 +161,8 @@ func (b *bot) run(c net.Conn) error {
 		if len(r) <= 58 || r[0] != 5 {
 			return fmt.Errorf("missing radio identity")
 		}
-		s.self = strings.TrimSpace(strings.TrimRight(string(r[58:]), "\x00"))
-		if s.self == "" {
+		s.self = strings.TrimRight(string(r[58:]), "\x00")
+		if strings.TrimSpace(s.self) == "" {
 			return fmt.Errorf("empty radio name")
 		}
 	}
@@ -145,7 +172,7 @@ func (b *bot) run(c net.Conn) error {
 			if err != nil {
 				return err
 			}
-			s.pending = r[0] == 0x83
+			s.push(r)
 			continue
 		}
 		s.pending = false
@@ -206,6 +233,10 @@ func main() {
 	b.cooldown, err = time.ParseDuration(env("TEST_BOT_COOLDOWN", "30s"))
 	if err != nil || b.cooldown <= 0 {
 		log.Fatal("TEST_BOT_COOLDOWN must be a positive duration")
+	}
+	b.delay, err = time.ParseDuration(env("TEST_BOT_DELAY", "0s"))
+	if err != nil || b.delay < 0 || b.delay > 10*time.Second {
+		log.Fatal("TEST_BOT_DELAY must be between 0s and 10s")
 	}
 	addr := env("UPSTREAM", "127.0.0.1:5000")
 	for {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/hex"
 	"log"
 	"net"
 	"strings"
@@ -17,7 +18,7 @@ func TestBot(t *testing.T) {
 	log.SetOutput(&logs)
 	radio, conn := net.Pipe()
 	done := make(chan error, 1)
-	b := bot{location: &point{0, 0}, from: "SJC", channel: "#test", reply: true, channels: true, cooldown: time.Minute}
+	b := bot{location: &point{0, 0}, from: "SJC", delay: time.Millisecond, channel: "#test", reply: true, channels: true, cooldown: time.Minute}
 	go func() { done <- b.run(conn) }()
 	defer func() { radio.Close(); <-done }()
 	want := func(prefix ...byte) []byte {
@@ -64,6 +65,9 @@ func TestBot(t *testing.T) {
 		copy(channel[2:], tc.channel)
 		send(channel...)
 		if tc.reply {
+			want(0x1f, 7)
+			channel[31] = 42 // unused bytes after the NUL may differ
+			send(channel...)
 			p := want(3, 0, 7)
 			if len(p) < 7 || string(p[7:]) != "📡 Copy @[Alice] from SJC! 🔁 2 hops 📍 69.1 mi" {
 				t.Fatal(p)
@@ -126,5 +130,30 @@ func TestDistance(t *testing.T) {
 		if parsePoint(bad) != nil {
 			t.Errorf("accepted %q", bad)
 		}
+	}
+}
+
+func TestRelay(t *testing.T) {
+	info := make([]byte, 50)
+	for i := range 16 {
+		info[34+i] = byte(i)
+	}
+	id := replyID(info, protocol.ChannelText(2, "Hello world!", time.Unix(1, 0)), "Station")
+	if id != "139A9E1031693E97" {
+		t.Fatal(id)
+	}
+	s := session{}
+	s.track(id)
+	defer s.expiry.Stop()
+	payload, _ := hex.DecodeString("be19599e48001f9c1303d0bfc74dd75f0044a95da783a8792711558f3ce7b440adabe9")
+	s.push(append([]byte{0x88, 0, 0, 0x15, 0}, payload...))
+	s.push([]byte{0x88, 0, 0, 0x15, 1, 0xaa, 0xff})
+	s.push([]byte{0x83})
+	if s.watch == "" || !s.pending {
+		t.Fatal("unrelated push affected tracking")
+	}
+	s.push(append([]byte{0x88, 0, 0, 0x14, 1, 2, 3, 4, 0x41, 0xaa, 0xbb}, payload...))
+	if s.watch != "" {
+		t.Fatal("missed relayed packet")
 	}
 }
