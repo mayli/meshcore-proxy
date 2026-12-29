@@ -45,12 +45,13 @@ func writeFrame(c net.Conn, direction byte, p []byte) error {
 
 type client struct {
 	net.Conn
-	out   chan []byte
-	inbox [][]byte
+	out      chan []byte
+	cursor   uint64
+	notified bool
 }
 
 type command struct {
-	from *client // nil for a background inbox drain
+	from *client
 	data []byte
 }
 
@@ -103,19 +104,39 @@ func (clients peers) send(c *client, p []byte) {
 	}
 }
 
-func (clients peers) enqueue(owner *client, p []byte) {
+const capacity = 128
+
+type inbox struct {
+	slots      [capacity][]byte
+	head, tail uint64 // absolute sequence numbers, tail is exclusive
+}
+
+func (q *inbox) trim(clients peers) {
+	if q.head == q.tail {
+		return
+	}
+	first := q.tail
 	for c := range clients {
-		if c == owner {
-			continue // requester already received this message
-		}
-		if len(c.inbox) == 512 {
-			c.inbox[0] = nil
-			c.inbox = c.inbox[1:]
-			log.Printf("dropped oldest message for %s", c.RemoteAddr())
-		}
-		c.inbox = append(c.inbox, p)
-		if len(c.inbox) == 1 {
+		first = min(first, c.cursor)
+	}
+	for q.head < first {
+		q.slots[q.head%capacity] = nil
+		q.head++
+	}
+}
+
+func (q *inbox) add(clients peers, owner *client, p []byte) {
+	if q.tail-q.head == capacity {
+		q.head++
+	}
+	q.slots[q.tail%capacity] = p
+	q.tail++
+	owner.cursor = q.tail
+	for c := range clients {
+		c.cursor = max(c.cursor, q.head)
+		if c != owner && !c.notified {
 			clients.send(c, []byte{waiting})
+			c.notified = true
 		}
 	}
 }
@@ -154,64 +175,61 @@ func session(radio net.Conn, incoming <-chan net.Conn, replyTimeout time.Duratio
 	left := make(chan *client)
 	var active command
 	var deadline <-chan time.Time
-	// A closed channel makes a pending drain selectable alongside commands.
-	ready := make(chan struct{})
-	close(ready)
-	drain := false
-	unknown := true // check for pre-existing mail on first sync
+	var messages inbox
+	mayHaveMail := true // first sync checks for pre-existing mail
 	for {
+		messages.trim(clients)
 		var next <-chan command
-		var poll <-chan struct{}
 		if active.data == nil {
 			next = commands
-			if drain && len(clients) > 0 {
-				poll = ready
-			}
 		}
 		select {
 		case conn := <-incoming:
-			c := &client{Conn: conn, out: make(chan []byte, 512)}
+			c := &client{Conn: conn, cursor: messages.tail, out: make(chan []byte, 512)}
 			clients[c] = true
 			go c.read(commands, left, done)
 			go c.write()
 		case c := <-left:
 			clients.drop(c)
-			if len(clients) == 0 {
-				drain = false
-			}
 		case err := <-failed:
 			return err
 		case <-deadline:
 			return fmt.Errorf("timeout waiting for command 0x%02x", active.data[0])
-		case <-poll:
-			drain = false
-			active = command{nil, []byte{syncNext}}
 		case req := <-next:
 			c := req.from
 			if !clients[c] {
 				continue
 			}
 			if req.data[0] == syncNext {
-				if len(c.inbox) > 0 {
-					clients.send(c, c.inbox[0])
-					c.inbox[0] = nil
-					c.inbox = c.inbox[1:]
+				if c.cursor < messages.tail {
+					clients.send(c, messages.slots[c.cursor%capacity])
+					c.cursor++
 					continue
 				}
-				if !unknown {
+				if !mayHaveMail {
 					clients.send(c, []byte{syncNext}) // NO_MORE_MSGS
+					c.notified = false
 					continue
 				}
-				drain = false
+				mayHaveMail = false // a push during sync must survive an empty reply
 			}
 			active = req
+			if err := writeFrame(radio, '<', active.data); err != nil {
+				return err
+			}
+			if active.data[0] == reboot {
+				active = command{}
+			} else {
+				deadline = time.After(replyTimeout)
+			}
 		case p := <-frames:
 			code := p[0]
 			cmd := active.data
 			if code == waiting {
-				unknown = true
-				drain = len(clients) > 0
-				continue
+				mayHaveMail = true
+				for c := range clients {
+					c.notified = true
+				}
 			}
 			if code >= 0x80 && !(code == selfTelemetry && len(cmd) == 4 && cmd[0] == telemetry) {
 				for c := range clients {
@@ -232,24 +250,17 @@ func session(radio net.Conn, incoming <-chan net.Conn, replyTimeout time.Duratio
 			case syncNext:
 				switch code {
 				case 0x07, 0x08, 0x10, 0x11, 0x1b:
-					drain = len(clients) > 0
-					clients.enqueue(active.from, p)
+					mayHaveMail = true
+					messages.add(clients, active.from, p)
 				case syncNext:
-					unknown = drain
+					active.from.notified = false
+				default:
+					mayHaveMail = true
 				}
 			}
 			active, deadline = command{}, nil
 		}
-		if active.data != nil && deadline == nil {
-			if err := writeFrame(radio, '<', active.data); err != nil {
-				return err
-			}
-			if active.data[0] == reboot {
-				active = command{}
-			} else {
-				deadline = time.After(replyTimeout)
-			}
-		}
+
 	}
 }
 

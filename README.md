@@ -18,16 +18,15 @@ Clients share the radio's settings and channel slots.
 
 ## Routing
 
-- The radio has no request IDs. One command runs at a time. Only the sender
-  gets the reply, including the full contact stream and self telemetry.
-  Other pushes go to everyone. Reboot expects no reply.
-- The radio has one destructive message queue. A waiting notification triggers
-  a drain for connected clients. Each client syncs independently from its own
-  inbox. With nobody connected, messages stay on the radio until a later sync
-  or waiting notification.
-- Each inbox retains the newest 512 messages in memory. A client that falls
-  behind by 512 outbound frames is disconnected. Disconnecting discards its
-  inbox. There is no replay.
+- Waiting notifications go to everyone. The proxy pulls one message from
+  the radio only when a client requests one and has no unread buffered
+  messages. With no readers, messages remain subject to the radio's own
+  queue limit.
+- A shared in-memory ring holds up to 128 messages. Each client reads at
+  its own pace. A client more than 128 messages behind skips the oldest
+  messages. New connections start at the tail and cannot replay earlier
+  buffered messages. Once all readers catch up, the ring releases the data.
+- A client whose 512-frame outbound queue overflows is disconnected.
 - On radio failure or 10 seconds without an expected reply frame, the proxy
   closes all active clients and retries the radio every two seconds. Clients
   must reconnect. This prevents late replies from crossing sessions.

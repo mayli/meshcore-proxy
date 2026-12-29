@@ -82,14 +82,20 @@ func TestRouting(t *testing.T) {
 func TestInbox(t *testing.T) {
 	r, a, b, _ := setup(t, time.Second)
 	r.send(waiting)
-	for _, code := range []byte{7, 8, 0x10, 0x11, 0x1b, syncNext} {
-		r.want(syncNext)
-		r.send(code)
-	}
+	a.want(waiting)
+	b.want(waiting)
+	// A different command must go upstream first, with no automatic sync.
+	a.send(1)
+	r.want(1)
+	r.send(5)
+	a.want(5)
 	for _, c := range []wire{a, b} {
-		c.want(waiting)
 		for _, code := range []byte{7, 8, 0x10, 0x11, 0x1b, syncNext} {
 			c.send(syncNext)
+			if c.Conn == a.Conn {
+				r.want(syncNext)
+				r.send(code)
+			}
 			c.want(code)
 		}
 	}
@@ -100,14 +106,38 @@ func TestBacklog(t *testing.T) {
 	a.send(syncNext)
 	r.want(syncNext)
 	r.send(8, 42)
-	r.want(syncNext)
-	r.send(syncNext)
 	a.want(8, 42)
 	b.want(waiting)
 	b.send(syncNext)
 	b.want(8, 42)
 	a.send(syncNext)
+	r.want(syncNext)
+	r.send(syncNext)
 	a.want(syncNext)
+}
+
+func TestRing(t *testing.T) {
+	var q inbox
+	a, b := &client{}, &client{notified: true}
+	clients := peers{a: true, b: true}
+	for i := 0; i < capacity+3; i++ {
+		q.add(clients, a, []byte{8, byte(i)})
+	}
+	if b.cursor != 3 || a.cursor != q.tail {
+		t.Fatal("wrong cursors after wrap")
+	}
+	for b.cursor < q.tail {
+		if q.slots[b.cursor%capacity][1] != byte(b.cursor) {
+			t.Fatal("out of order")
+		}
+		b.cursor++
+		q.trim(clients)
+	}
+	for _, p := range q.slots {
+		if p != nil {
+			t.Fatal("retained consumed frame")
+		}
+	}
 }
 
 func TestDisconnect(t *testing.T) {
