@@ -64,11 +64,19 @@ func Decode(p []byte) (Message, bool) {
 	return m, true
 }
 
-func (m Message) Signal() string {
-	path := "direct"
-	if m.Path != 0xff {
-		path = fmt.Sprintf("%d hops", m.Path&63)
+func (m Message) Route() string {
+	if m.Path == 0xff {
+		return "direct"
 	}
+	hops := m.Path & 63
+	if hops == 1 {
+		return "1 hop"
+	}
+	return fmt.Sprintf("%d hops", hops)
+}
+
+func (m Message) Signal() string {
+	path := m.Route()
 	if m.SNR != "" {
 		return "SNR " + m.SNR + ", " + path
 	}

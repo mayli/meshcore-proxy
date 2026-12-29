@@ -91,7 +91,11 @@ With none enabled the bot exits before opening a connection.
 The bot accepts plain channel messages such as `Alice: tEsT`, ignoring
 case and surrounding whitespace in the body. It checks the channel slot
 before sending and skips its own display name. Sender names are unauthenticated.
-A typical reply is `@Alice received! SNR 2.50dB, 2 hops`. The bot requests
+A typical reply is `📡 Copy @[Pollo Farmer]! 🔁 2 hops 📍 N/A ⏱️ ~2.2s`.
+The channel frame supplies a hop count but no repeater IDs or coordinates.
+The estimate measures message age at the bot, including queue delay and
+clock differences. Sender timestamps have one-second resolution. Missing
+or future timestamps omit the timer. SNR remains in the logs. The bot requests
 V3 frames for SNR and also understands legacy text frames. The radio's
 protocol version setting is shared with other clients.
 

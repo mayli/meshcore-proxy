@@ -50,7 +50,21 @@ func (s *session) request(p ...byte) ([]byte, error) {
 	}
 }
 
+func testReply(m protocol.Message, received time.Time) string {
+	text := "📡 Copy @[" + strings.TrimSpace(m.Sender) + "]! 🔁 " + m.Route() + " 📍 N/A"
+	// Sender clocks have whole-second resolution and may be ahead of ours.
+	age := received.Sub(m.Time)
+	if m.Time.Unix() <= 0 || age < 0 {
+		return text
+	}
+	if age >= time.Minute {
+		return text + " ⏱️ ~" + age.Round(time.Second).String()
+	}
+	return fmt.Sprintf("%s ⏱️ ~%.1fs", text, age.Seconds())
+}
+
 func (s *session) handle(m protocol.Message) error {
+	received := time.Now()
 	if m.Direct {
 		if s.direct {
 			log.Printf("RX DM from=%q time=%s type=%d %s text=%q", m.Sender, m.Time.Format(time.RFC3339), m.Type, m.Signal(), m.Text)
@@ -59,9 +73,9 @@ func (s *session) handle(m protocol.Message) error {
 	}
 	sender := strings.TrimSpace(m.Sender)
 	validSender := sender != "" && len(sender) <= 32 && utf8.ValidString(sender) &&
-		strings.IndexFunc(sender, unicode.IsControl) < 0
+		strings.IndexFunc(sender, unicode.IsControl) < 0 && !strings.ContainsAny(sender, "]\u2028\u2029")
 	candidate := s.reply && m.Type == 0 && validSender && !strings.EqualFold(sender, s.self) &&
-		strings.EqualFold(strings.TrimSpace(m.Text), "test") && !time.Now().Before(s.nextReply)
+		strings.EqualFold(strings.TrimSpace(m.Text), "test") && !received.Before(s.nextReply)
 	if !s.channels && !candidate {
 		return nil
 	}
@@ -81,7 +95,7 @@ func (s *session) handle(m protocol.Message) error {
 	}
 	now := time.Now()
 	s.nextReply = now.Add(s.cooldown)
-	text := "@" + sender + " received! " + m.Signal()
+	text := testReply(m, received)
 	r, err = s.request(protocol.ChannelText(m.Slot, text, now)...)
 	if err != nil {
 		return err

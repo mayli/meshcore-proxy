@@ -57,7 +57,7 @@ func TestBot(t *testing.T) {
 		{"#test", "Bob: test", false},
 	} {
 		want(10)
-		send(append([]byte{0x11, 10, 0, 0, 7, 2, 0, 1, 0, 0, 0}, tc.text...)...)
+		send(append([]byte{0x11, 10, 0, 0, 7, 2, 0, 0, 0, 0, 0}, tc.text...)...)
 		want(0x1f, 7)
 		channel := make([]byte, 50)
 		channel[0], channel[1] = 0x12, 7
@@ -65,7 +65,7 @@ func TestBot(t *testing.T) {
 		send(channel...)
 		if tc.reply {
 			p := want(3, 0, 7)
-			if len(p) < 7 || string(p[7:]) != "@Alice received! SNR 2.50dB, 2 hops" {
+			if len(p) < 7 || string(p[7:]) != "📡 Copy @[Alice]! 🔁 2 hops 📍 N/A" {
 				t.Fatal(p)
 			}
 			send(0)
@@ -75,5 +75,23 @@ func TestBot(t *testing.T) {
 	send(10)
 	if strings.Contains(logs.String(), "private") || !strings.Contains(logs.String(), `testing\nline`) {
 		t.Fatal(logs.String())
+	}
+}
+
+func TestReply(t *testing.T) {
+	sent := time.Unix(1700000000, 0)
+	for _, tc := range []struct {
+		path  byte
+		delay time.Duration
+		want  string
+	}{
+		{0x42, 2200 * time.Millisecond, "2 hops 📍 N/A ⏱️ ~2.2s"},
+		{1, -time.Second, "1 hop 📍 N/A"},
+		{0xff, 65 * time.Second, "direct 📍 N/A ⏱️ ~1m5s"},
+	} {
+		m := protocol.Message{Sender: "Pollo Farmer", Path: tc.path, Time: sent}
+		if got := testReply(m, sent.Add(tc.delay)); got != "📡 Copy @[Pollo Farmer]! 🔁 "+tc.want {
+			t.Error(got)
+		}
 	}
 }
