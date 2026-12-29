@@ -17,7 +17,7 @@ func TestBot(t *testing.T) {
 	log.SetOutput(&logs)
 	radio, conn := net.Pipe()
 	done := make(chan error, 1)
-	b := bot{location: &point{0, 0}, channel: "#test", reply: true, channels: true, cooldown: time.Minute}
+	b := bot{location: &point{0, 0}, distanceSuffix: "to SJC", channel: "#test", reply: true, channels: true, cooldown: time.Minute}
 	go func() { done <- b.run(conn) }()
 	defer func() { radio.Close(); <-done }()
 	want := func(prefix ...byte) []byte {
@@ -65,7 +65,7 @@ func TestBot(t *testing.T) {
 		send(channel...)
 		if tc.reply {
 			p := want(3, 0, 7)
-			if len(p) < 7 || string(p[7:]) != "📡 Copy @[Alice]! 🔁 2 hops 📍 69.1 mi" {
+			if len(p) < 7 || string(p[7:]) != "📡 Copy @[Alice]! 🔁 2 hops 📍 69.1 mi to SJC" {
 				t.Fatal(p)
 			}
 			send(0)
@@ -112,6 +112,7 @@ func TestDistance(t *testing.T) {
 			t.Errorf("%q got %q %v", tc.body, got, ok)
 		}
 	}
+	b.distanceSuffix = "to SJC"
 	b.location = nil
 	if got, ok := b.testDistance("test 45,-90"); !ok || got != "N/A" {
 		t.Fatal(got)

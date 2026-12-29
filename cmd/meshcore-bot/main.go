@@ -17,6 +17,7 @@ import (
 
 type bot struct {
 	location                *point
+	distanceSuffix          string
 	channels, direct, reply bool
 	channel                 string
 	cooldown                time.Duration
@@ -179,10 +180,11 @@ func enabled(key string) bool {
 
 func main() {
 	b := bot{
-		channels: enabled("LOG_MESSAGES"),
-		direct:   enabled("LOG_DIRECT_MESSAGES"),
-		reply:    enabled("TEST_BOT"),
-		channel:  env("TEST_BOT_CHANNEL", "#test"),
+		channels:       enabled("LOG_MESSAGES"),
+		direct:         enabled("LOG_DIRECT_MESSAGES"),
+		reply:          enabled("TEST_BOT"),
+		channel:        env("TEST_BOT_CHANNEL", "#test"),
+		distanceSuffix: strings.Join(strings.Fields(os.Getenv("TEST_BOT_DISTANCE_SUFFIX")), " "),
 	}
 	if !b.channels && !b.direct && !b.reply {
 		log.Print("no features enabled")

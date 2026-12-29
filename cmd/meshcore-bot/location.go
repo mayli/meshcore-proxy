@@ -44,7 +44,11 @@ func (b *bot) testDistance(text string) (string, bool) {
 		return "", false
 	}
 	if from := parsePoint(match[1]); from != nil && b.location != nil {
-		return fmt.Sprintf("%.1f mi", b.location.miles(*from)), true
+		distance := fmt.Sprintf("%.1f mi", b.location.miles(*from))
+		if b.distanceSuffix != "" {
+			distance += " " + b.distanceSuffix
+		}
+		return distance, true
 	}
 	return "N/A", true
 }
