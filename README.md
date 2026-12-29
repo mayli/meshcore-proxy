@@ -168,7 +168,7 @@ systemctl --user daemon-reload
 ```
 
 Check the local radio without contacting a broker. This reads device info,
-requests V3 messages, verifies a test signature and waits up to one minute
+requests V3 messages, reads enabled observer metrics, verifies a test signature and waits up to one minute
 for a valid RF packet. The command reads the shell environment.
 
 ```sh
@@ -203,3 +203,23 @@ with an offline last will. It reconnects to refresh credentials every
 55 minutes. While the broker is unavailable, the in-memory queue holds
 256 frames and drops new arrivals when full. Restarting loses queued frames.
 To stop uploads, use `systemctl --user disable --now meshcore-observer.service`.
+
+### Observer metrics
+
+With reporting enabled, the observer reads three statistics groups from
+companion protocol v8 or later on MQTT connection and every five minutes.
+The retained online status includes a numeric `stats` object using the
+[meshcoretomqtt field names](https://github.com/Cisien/meshcoretomqtt/blob/main/bridge/serial_connection.py).
+
+| Fields | Meaning |
+|---|---|
+| `battery_mv`, `uptime_secs` | Battery millivolts and device uptime in seconds |
+| `debug_flags`, `queue_len` | Firmware error bits and pending outbound packets |
+| `noise_floor` | Radio noise floor in dBm |
+| `tx_air_secs`, `rx_air_secs` | Cumulative transmit and receive airtime in seconds |
+| `recv_errors` | Cumulative receive errors |
+
+The observer sends the counters as reported by the radio. It omits unavailable
+groups and keeps forwarding packets. Offline status carries no metrics.
+Set `OBSERVER_METRICS=false` in the observer environment file and restart
+the observer to turn off statistics collection without disabling packet uploads.

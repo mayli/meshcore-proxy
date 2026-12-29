@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -121,11 +122,57 @@ func TestPacket(t *testing.T) {
 	}
 }
 
+// Serve one round of core, radio and packet statistics, in command order.
+func statsRadio(t *testing.T, frames ...[]byte) *radio {
+	t.Helper()
+	a, b := net.Pipe()
+	r := newRadio(a)
+	r.protocolVersion = 8
+	t.Cleanup(func() { a.Close(); b.Close() })
+	a.SetDeadline(time.Now().Add(8 * time.Second))
+	go func() {
+		for i, frame := range frames {
+			cmd, err := protocol.ReadFrame(b, '<')
+			if err != nil {
+				return
+			}
+			if !bytes.Equal(cmd, []byte{0x38, byte(i % 3)}) {
+				t.Errorf("unexpected metric request %x", cmd)
+				b.Close()
+				return
+			}
+			if err := protocol.WriteFrame(b, '>', frame); err != nil {
+				return
+			}
+		}
+	}()
+	return r
+}
+
+func TestMetrics(t *testing.T) {
+	if got := (&radio{protocolVersion: 7}).metrics(); len(got) != 0 {
+		t.Fatal(got)
+	}
+	core := []byte{24, 0, 0x40, 0x10, 0, 1, 0, 0, 1, 2, 0}
+	rf := []byte{24, 1, 0x8a, 0xff, 0xbb, 20, 12, 0, 0, 0, 42, 0, 0, 0}
+	counts := make([]byte, 30)
+	counts[0], counts[1], counts[29] = 24, 2, 0x80
+	r := statsRadio(t, core, rf, counts, []byte{1, 1}, rf[:9], append([]byte{24, 0}, counts[2:]...))
+	want := map[string]int64{"battery_mv": 4160, "uptime_secs": 256, "debug_flags": 513, "queue_len": 0, "noise_floor": -118, "tx_air_secs": 12, "rx_air_secs": 42, "recv_errors": 2147483648}
+	if got := r.metrics(); !maps.Equal(got, want) {
+		t.Fatal(got)
+	}
+	if got := r.metrics(); len(got) != 0 || bytes.Contains(r.status("online", got), []byte("stats")) {
+		t.Fatal("stale metrics", got)
+	}
+}
+
 // Exercise the production MQTT client against a loopback WSS broker.
 func TestPublish(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	r := &radio{id: strings.Repeat("A", 64), name: "Test", packets: make(chan capture, 1), done: make(chan struct{})}
+	r := statsRadio(t, []byte{24, 0, 0x40, 0x10, 0, 1, 0, 0, 0, 0, 0}, []byte{1, 1}, []byte{1, 1})
+	r.id, r.name = strings.Repeat("A", 64), "Test"
 	r.packets <- capture{[]byte{0x88, 12, 0x99, 0x11, 0, 1}, time.Now()}
 	base := "meshcore/SJC/" + r.id + "/"
 	finished := make(chan struct{})
@@ -177,6 +224,12 @@ func TestPublish(t *testing.T) {
 				if i == 3 {
 					state = "offline"
 				}
+				var data struct {
+					Stats map[string]int64 `json:"stats"`
+				}
+				if json.Unmarshal(p.Payload, &data) != nil || (i == 1 && (len(data.Stats) != 4 || data.Stats["battery_mv"] != 4160)) || (i == 3 && data.Stats != nil) {
+					t.Error("wrong status metrics")
+				}
 				if p.TopicName != base+"status" || !p.Retain || !bytes.Contains(p.Payload, []byte(state)) {
 					t.Error("incorrect status")
 				}
@@ -186,7 +239,7 @@ func TestPublish(t *testing.T) {
 	defer server.Close()
 	pool := x509.NewCertPool()
 	pool.AddCert(server.Certificate())
-	c := config{broker: "wss" + strings.TrimPrefix(server.URL, "https") + "/", iata: "SJC", roots: pool}
+	c := config{metrics: true, broker: "wss" + strings.TrimPrefix(server.URL, "https") + "/", iata: "SJC", roots: pool}
 	if err := r.publish(ctx, c, "test-token"); err != nil {
 		t.Fatal(err)
 	}

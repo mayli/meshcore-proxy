@@ -23,6 +23,7 @@ type capture struct {
 }
 
 type radio struct {
+	protocolVersion byte
 	net.Conn
 	replies                             chan []byte
 	packets                             chan capture
@@ -93,6 +94,7 @@ func (r *radio) identify(name string) error {
 	if err != nil {
 		return err
 	}
+	r.protocolVersion = d[1]
 	if len(d) >= 80 {
 		r.model, r.firmware = field(d[20:60]), field(d[60:80])
 	}

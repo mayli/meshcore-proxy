@@ -23,12 +23,14 @@ import (
 const defaultBroker = "wss://mqtt-us-v1.letsmesh.net:443/ws"
 
 type config struct {
+	metrics                            bool
 	addr, name, iata, broker, audience string
 	roots                              *x509.CertPool
 }
 
 func settings(check bool) (config, error) {
 	c := config{
+		metrics:  os.Getenv("OBSERVER_METRICS") != "false",
 		addr:     os.Getenv("UPSTREAM"),
 		name:     os.Getenv("OBSERVER_NAME"),
 		iata:     strings.ToUpper(os.Getenv("OBSERVER_IATA")),
@@ -72,7 +74,7 @@ func (r *radio) publish(ctx context.Context, c config, token string) error {
 		SetTLSConfig(&tls.Config{MinVersion: tls.VersionTLS12, RootCAs: c.roots}).
 		SetAutoReconnect(false).SetKeepAlive(time.Minute).
 		SetConnectTimeout(12*time.Second).SetWriteTimeout(10*time.Second).
-		SetBinaryWill(base+"status", r.status("offline"), 0, true).
+		SetBinaryWill(base+"status", r.status("offline", nil), 0, true).
 		SetConnectionLostHandler(func(_ mqtt.Client, err error) { lost <- err })
 	client := mqtt.NewClient(opts)
 	if err := wait(client.Connect()); err != nil {
@@ -80,7 +82,19 @@ func (r *radio) publish(ctx context.Context, c config, token string) error {
 	}
 	defer client.Disconnect(500)
 	log.Printf("MQTT connected, region %s", c.iata)
-	status := func(state string) error { return wait(client.Publish(base+"status", 0, true, r.status(state))) }
+	status := func(state string) error {
+		var stats map[string]int64
+		if state == "online" && c.metrics {
+			stats = r.metrics()
+		}
+		if err := wait(client.Publish(base+"status", 0, true, r.status(state, stats))); err != nil {
+			return err
+		}
+		if len(stats) > 0 {
+			log.Printf("published observer metrics: %v", stats)
+		}
+		return nil
+	}
 	if err := status("online"); err != nil {
 		return err
 	}
@@ -128,6 +142,9 @@ func run(ctx context.Context, c config, check bool) error {
 		return err
 	}
 	if check {
+		if c.metrics {
+			log.Printf("observer metrics: %v", r.metrics())
+		}
 		if _, err := r.token("localhost", time.Now()); err != nil {
 			return err
 		}
@@ -169,7 +186,7 @@ func run(ctx context.Context, c config, check bool) error {
 }
 
 func main() {
-	check := flag.Bool("check", false, "verify radio signing and RF reception locally without MQTT")
+	check := flag.Bool("check", false, "check radio metrics, signing and RF reception locally without MQTT")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		flag.Usage()

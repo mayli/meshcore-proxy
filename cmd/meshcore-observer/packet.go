@@ -9,12 +9,16 @@ import (
 	"github.com/mayli/meshcore-proxy/internal/protocol"
 )
 
-func (r *radio) status(state string) []byte {
-	p, _ := json.Marshal(map[string]string{
+func (r *radio) status(state string, stats map[string]int64) []byte {
+	data := map[string]any{
 		"timestamp": time.Now().UTC().Format(time.RFC3339Nano), "status": state,
 		"origin": r.name, "origin_id": r.id, "model": r.model, "firmware_version": r.firmware,
 		"radio": r.settings, "client_version": agent, "source": "meshcore-observer",
-	})
+	}
+	if state == "online" && len(stats) > 0 {
+		data["stats"] = stats
+	}
+	p, _ := json.Marshal(data)
 	return p
 }
 
