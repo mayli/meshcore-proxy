@@ -16,6 +16,7 @@ import (
 )
 
 type bot struct {
+	location                *point
 	channels, direct, reply bool
 	channel                 string
 	cooldown                time.Duration
@@ -50,8 +51,8 @@ func (s *session) request(p ...byte) ([]byte, error) {
 	}
 }
 
-func testReply(m protocol.Message, received time.Time) string {
-	text := "📡 Copy @[" + strings.TrimSpace(m.Sender) + "]! 🔁 " + m.Route() + " 📍 N/A"
+func testReply(m protocol.Message, received time.Time, distance string) string {
+	text := "📡 Copy @[" + strings.TrimSpace(m.Sender) + "]! 🔁 " + m.Route() + " 📍 " + distance
 	// Sender clocks have whole-second resolution and may be ahead of ours.
 	age := received.Sub(m.Time)
 	if m.Time.Unix() <= 0 || age < 0 {
@@ -74,8 +75,9 @@ func (s *session) handle(m protocol.Message) error {
 	sender := strings.TrimSpace(m.Sender)
 	validSender := sender != "" && len(sender) <= 32 && utf8.ValidString(sender) &&
 		strings.IndexFunc(sender, unicode.IsControl) < 0 && !strings.ContainsAny(sender, "]\u2028\u2029")
+	distance, isTest := s.testDistance(m.Text)
 	candidate := s.reply && m.Type == 0 && validSender && !strings.EqualFold(sender, s.self) &&
-		strings.EqualFold(strings.TrimSpace(m.Text), "test") && !received.Before(s.nextReply)
+		isTest && !received.Before(s.nextReply)
 	if !s.channels && !candidate {
 		return nil
 	}
@@ -95,7 +97,7 @@ func (s *session) handle(m protocol.Message) error {
 	}
 	now := time.Now()
 	s.nextReply = now.Add(s.cooldown)
-	text := testReply(m, received)
+	text := testReply(m, received, distance)
 	r, err = s.request(protocol.ChannelText(m.Slot, text, now)...)
 	if err != nil {
 		return err
@@ -185,6 +187,12 @@ func main() {
 	if !b.channels && !b.direct && !b.reply {
 		log.Print("no features enabled")
 		return
+	}
+	if value := os.Getenv("TEST_BOT_LOCATION"); value != "" {
+		b.location = parsePoint(value)
+		if b.location == nil {
+			log.Fatal("TEST_BOT_LOCATION must be a valid latitude,longitude pair")
+		}
 	}
 	var err error
 	b.cooldown, err = time.ParseDuration(env("TEST_BOT_COOLDOWN", "30s"))

@@ -17,7 +17,7 @@ func TestBot(t *testing.T) {
 	log.SetOutput(&logs)
 	radio, conn := net.Pipe()
 	done := make(chan error, 1)
-	b := bot{channel: "#test", reply: true, channels: true, cooldown: time.Minute}
+	b := bot{location: &point{0, 0}, channel: "#test", reply: true, channels: true, cooldown: time.Minute}
 	go func() { done <- b.run(conn) }()
 	defer func() { radio.Close(); <-done }()
 	want := func(prefix ...byte) []byte {
@@ -53,7 +53,7 @@ func TestBot(t *testing.T) {
 		{"#other", "Alice: test", false},
 		{"#test", "Station: TEST", false},
 		{"#test", "Alice: testing\nline", false},
-		{"#test", "Alice:  tEsT ", true},
+		{"#test", "Alice:  tEsT 0, 1 ", true},
 		{"#test", "Bob: test", false},
 	} {
 		want(10)
@@ -65,7 +65,7 @@ func TestBot(t *testing.T) {
 		send(channel...)
 		if tc.reply {
 			p := want(3, 0, 7)
-			if len(p) < 7 || string(p[7:]) != "📡 Copy @[Alice]! 🔁 2 hops 📍 N/A" {
+			if len(p) < 7 || string(p[7:]) != "📡 Copy @[Alice]! 🔁 2 hops 📍 69.1 mi" {
 				t.Fatal(p)
 			}
 			send(0)
@@ -90,8 +90,35 @@ func TestReply(t *testing.T) {
 		{0xff, 65 * time.Second, "direct 📍 N/A ⏱️ ~1m5s"},
 	} {
 		m := protocol.Message{Sender: "Pollo Farmer", Path: tc.path, Time: sent}
-		if got := testReply(m, sent.Add(tc.delay)); got != "📡 Copy @[Pollo Farmer]! 🔁 "+tc.want {
+		if got := testReply(m, sent.Add(tc.delay), "N/A"); got != "📡 Copy @[Pollo Farmer]! 🔁 "+tc.want {
 			t.Error(got)
+		}
+	}
+}
+
+func TestDistance(t *testing.T) {
+	b := bot{location: parsePoint("0, 179.5")}
+	for _, tc := range []struct{ body, want string }{
+		{" Test ", "N/A"},
+		{"test 0,-179.5", "69.1 mi"},
+		{"TEST\n📍 0, 179.5", "0.0 mi"},
+		{"test geo:0,179.5", "0.0 mi"},
+		{"test GPS: 91,0", "N/A"},
+		{"testing 0,0", ""},
+		{"test 0,0 extra", ""},
+	} {
+		got, ok := b.testDistance(tc.body)
+		if got != tc.want || ok != (tc.want != "") {
+			t.Errorf("%q got %q %v", tc.body, got, ok)
+		}
+	}
+	b.location = nil
+	if got, ok := b.testDistance("test 45,-90"); !ok || got != "N/A" {
+		t.Fatal(got)
+	}
+	for _, bad := range []string{"NaN,0", "0,181", "-91,2", "0", "1,2,3"} {
+		if parsePoint(bad) != nil {
+			t.Errorf("accepted %q", bad)
 		}
 	}
 }

@@ -86,13 +86,20 @@ With none enabled the bot exits before opening a connection.
 | `LOG_DIRECT_MESSAGES` | `false` | Write private text and sender key prefixes to the journal |
 | `TEST_BOT` | `false` | Transmit automatic replies, including for queued messages |
 | `TEST_BOT_CHANNEL` | `#test` | Exact name of an existing radio channel |
+| `TEST_BOT_LOCATION` | unset | Optional bot latitude,longitude in decimal degrees for distance replies |
 | `TEST_BOT_COOLDOWN` | `30s` | Minimum time between reply attempts across all senders |
 
 The bot accepts plain channel messages such as `Alice: tEsT`, ignoring
 case and surrounding whitespace in the body. It checks the channel slot
 before sending and skips its own display name. Sender names are unauthenticated.
 A typical reply is `📡 Copy @[Pollo Farmer]! 🔁 2 hops 📍 N/A ⏱️ ~2.2s`.
-The channel frame supplies a hop count but no repeater IDs or coordinates.
+Include GPS in the message body, e.g. `test 40.7128,-74.0060`. The pair can
+also follow a newline or a `📍`, `GPS:` or `geo:` marker after `test`. With
+both locations available, the bot replaces `📍 N/A` with the great-circle
+distance in miles rounded to one decimal. It never sends its coordinates,
+but repeated distance queries can reveal its approximate location. Channel
+logging includes the sender's original text, including any GPS coordinates.
+The channel frame supplies a hop count but no repeater IDs.
 The estimate measures message age at the bot, including queue delay and
 clock differences. Sender timestamps have one-second resolution. Missing
 or future timestamps omit the timer. SNR remains in the logs. The bot requests
