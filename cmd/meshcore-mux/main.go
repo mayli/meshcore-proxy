@@ -153,6 +153,9 @@ func session(radio net.Conn, incoming <-chan net.Conn, replyTimeout time.Duratio
 	commands := make(chan command, 64)
 	left := make(chan *client)
 	var active command
+	// The firmware has one signing buffer across START/DATA/FINISH.
+	var signer *client
+	var signUntil time.Time
 	var deadline <-chan time.Time
 	var messages inbox
 	mayHaveMail := true // first sync checks for pre-existing mail
@@ -178,6 +181,19 @@ func session(radio net.Conn, incoming <-chan net.Conn, replyTimeout time.Duratio
 			c := req.from
 			if !clients[c] {
 				continue
+			}
+			if op := req.data[0]; op >= 0x21 && op <= 0x23 {
+				if !clients[signer] || time.Now().After(signUntil) {
+					signer = nil
+				}
+				if (signer != nil && signer != c) || (op != 0x21 && signer == nil) {
+					clients.send(c, []byte{1, 4}) // ERR_BAD_STATE
+					continue
+				}
+				signer, signUntil = c, time.Now().Add(30*time.Second)
+				if op == 0x23 {
+					signer = nil
+				}
 			}
 			if req.data[0] == syncNext {
 				if c.cursor < messages.tail {

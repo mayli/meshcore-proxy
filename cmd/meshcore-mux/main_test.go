@@ -178,3 +178,29 @@ func TestFraming(t *testing.T) {
 		}
 	}
 }
+
+func TestSigningOwner(t *testing.T) {
+	r, a, b, _ := setup(t, time.Second)
+	a.send(0x21)
+	r.want(0x21)
+	r.send(0x13)
+	a.want(0x13)
+	for _, op := range []byte{0x21, 0x22, 0x23} {
+		b.send(op)
+		b.want(1, 4)
+	}
+	b.send(0x14)
+	r.want(0x14)
+	r.send(0x0c)
+	b.want(0x0c)
+	a.send(0x22, 1)
+	r.want(0x22, 1)
+	r.send(0)
+	a.want(0)
+	a.send(0x23)
+	r.want(0x23)
+	r.send(0x14)
+	a.want(0x14)
+	b.send(0x21)
+	r.want(0x21)
+}

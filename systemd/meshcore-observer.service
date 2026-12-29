@@ -1,0 +1,15 @@
+[Unit]
+Description=MeshCore RF packet observer
+After=meshcore-mux.service
+
+[Service]
+Type=exec
+EnvironmentFile=%h/.config/meshcore-observer/meshcore-observer.env
+ExecStart=%h/.local/bin/meshcore-observer
+Restart=on-failure
+RestartPreventExitStatus=1 2
+RestartSec=10s
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

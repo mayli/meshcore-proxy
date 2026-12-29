@@ -116,3 +116,61 @@ journalctl --user -u meshcore-bot.service -f
 Use `systemctl --user restart meshcore-bot.service` after editing the config.
 For foreground channel logging only, run `LOG_MESSAGES=true ./meshcore-bot`
 with the default mux address.
+
+## Optional LetsMesh observer
+
+`meshcore-observer` connects to the mux as an independent TCP client. It
+collects raw RF logs (push 0x88), without syncing messages or decrypting
+channels. The radio signs a short-lived login token and the observer verifies
+it against the radio public key. No key export or broker password is needed.
+The mux reserves the firmware signing buffer for one client at a time.
+Unrelated commands and pushes can continue during signing.
+
+The observer's separate Go module requires Go 1.25+ and Eclipse Paho.
+From the repository root, build and test it separately from the mux and bot.
+
+```sh
+(cd cmd/meshcore-observer && go test -race ./... && go build -o ../../meshcore-observer .)
+install -Dm755 meshcore-observer ~/.local/bin/meshcore-observer
+install -Dm644 systemd/meshcore-observer.service ~/.config/systemd/user/meshcore-observer.service
+config=~/.config/meshcore-observer/meshcore-observer.env
+test -e "$config" || install -Dm600 systemd/meshcore-observer.env.example "$config"
+systemctl --user daemon-reload
+```
+
+Check the local radio without contacting a broker. This reads device info,
+requests V3 messages, verifies a test signature and waits up to one minute
+for a valid RF packet. The command reads the shell environment.
+
+```sh
+UPSTREAM=127.0.0.1:5000 ~/.local/bin/meshcore-observer -check
+```
+
+**Publishing is off by default.** Enabling it sends all received RF packets
+to the configured broker, including encrypted traffic, advertisements and
+any location information they contain. Treat these uploads as public.
+Status includes the radio public key, name, model, firmware and RF settings.
+The observer does not read the bot's location configuration.
+
+Edit `~/.config/meshcore-observer/meshcore-observer.env`. Set `OBSERVER_IATA`
+to your three-letter region, for example `SJC`. Optionally set `OBSERVER_NAME`
+to override the radio name. The sample uses the US LetsMesh broker over
+secure WebSockets. The token audience defaults to the broker hostname.
+For a compatible broker, set `MQTT_BROKER` to its `wss://` or `tls://` URL
+and override `MQTT_AUDIENCE` if required. See the
+[MQTT setup guide](https://github.com/meshcore-dev/meshcore-ha/blob/main/docs/docs/mqtt.md)
+and [device authentication details](https://github.com/Colorado-Mesh/mesh-client/blob/main/docs/letsmesh-mqtt-auth.md).
+
+To publish, set `OBSERVER_ENABLED=true` and run the following commands.
+
+```sh
+systemctl --user enable --now meshcore-observer.service
+journalctl --user -u meshcore-observer.service -f
+```
+
+The observer publishes QoS 0 packets under `meshcore/<IATA>/<PUBLIC_KEY>/packets`
+and retained status under the sibling `status` topic every five minutes,
+with an offline last will. It reconnects to refresh credentials every
+55 minutes. While the broker is unavailable, the in-memory queue holds
+256 frames and drops new arrivals when full. Restarting loses queued frames.
+To stop uploads, use `systemctl --user disable --now meshcore-observer.service`.
