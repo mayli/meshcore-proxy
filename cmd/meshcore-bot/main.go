@@ -1,0 +1,190 @@
+// meshcore-bot is an independent MeshCore TCP client.
+package main
+
+import (
+	"fmt"
+	"log"
+	"net"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/mayli/meshcore-proxy/internal/protocol"
+)
+
+type bot struct {
+	channels, direct, reply bool
+	channel                 string
+	cooldown                time.Duration
+	nextReply               time.Time
+}
+
+type session struct {
+	*bot
+	net.Conn
+	pending bool
+	self    string
+}
+
+// Pushes may arrive during any transaction, including the final empty sync.
+func (s *session) request(p ...byte) ([]byte, error) {
+	if err := protocol.WriteFrame(s.Conn, '<', p); err != nil {
+		return nil, err
+	}
+	s.SetReadDeadline(time.Now().Add(30 * time.Second))
+	defer s.SetReadDeadline(time.Time{})
+	for {
+		r, err := protocol.ReadFrame(s.Conn, '>')
+		if err != nil {
+			return nil, err
+		}
+		if r[0] == 0x83 {
+			s.pending = true
+		}
+		if r[0] < 0x80 {
+			return r, nil
+		}
+	}
+}
+
+func (s *session) handle(m protocol.Message) error {
+	if m.Direct {
+		if s.direct {
+			log.Printf("RX DM from=%q time=%s type=%d %s text=%q", m.Sender, m.Time.Format(time.RFC3339), m.Type, m.Signal(), m.Text)
+		}
+		return nil
+	}
+	sender := strings.TrimSpace(m.Sender)
+	validSender := sender != "" && len(sender) <= 32 && utf8.ValidString(sender) &&
+		strings.IndexFunc(sender, unicode.IsControl) < 0
+	candidate := s.reply && m.Type == 0 && validSender && !strings.EqualFold(sender, s.self) &&
+		strings.EqualFold(strings.TrimSpace(m.Text), "test") && !time.Now().Before(s.nextReply)
+	if !s.channels && !candidate {
+		return nil
+	}
+	r, err := s.request(0x1f, m.Slot)
+	if err != nil {
+		return err
+	}
+	name := ""
+	if len(r) >= 34 && r[0] == 0x12 && r[1] == m.Slot {
+		name, _, _ = strings.Cut(string(r[2:34]), "\x00")
+	}
+	if s.channels {
+		log.Printf("RX channel=%q slot=%d from=%q time=%s type=%d %s text=%q", name, m.Slot, m.Sender, m.Time.Format(time.RFC3339), m.Type, m.Signal(), m.Text)
+	}
+	if !candidate || name != s.channel {
+		return nil
+	}
+	now := time.Now()
+	s.nextReply = now.Add(s.cooldown)
+	text := "@" + sender + " received! " + m.Signal()
+	r, err = s.request(protocol.ChannelText(m.Slot, text, now)...)
+	if err != nil {
+		return err
+	}
+	if r[0] != 0 {
+		log.Printf("reply failed: response 0x%02x", r[0])
+	} else {
+		log.Printf("sent test reply on %q", name)
+	}
+	return nil
+}
+
+func (b *bot) run(c net.Conn) error {
+	defer c.Close()
+	s := session{bot: b, Conn: c, pending: true}
+	r, err := s.request(0x16, 3) // request V3 messages with SNR
+	if err != nil {
+		return err
+	}
+	if r[0] != 0x0d {
+		return fmt.Errorf("device query failed: 0x%02x", r[0])
+	}
+	if b.reply {
+		r, err = s.request(append([]byte{1, 0, 0, 0, 0, 0, 0, 0}, "meshcore-bot"...)...)
+		if err != nil {
+			return err
+		}
+		if len(r) <= 58 || r[0] != 5 {
+			return fmt.Errorf("missing radio identity")
+		}
+		s.self = strings.TrimSpace(strings.TrimRight(string(r[58:]), "\x00"))
+		if s.self == "" {
+			return fmt.Errorf("empty radio name")
+		}
+	}
+	for {
+		if !s.pending {
+			r, err = protocol.ReadFrame(c, '>')
+			if err != nil {
+				return err
+			}
+			s.pending = r[0] == 0x83
+			continue
+		}
+		s.pending = false
+		r, err = s.request(0x0a)
+		if err != nil {
+			return err
+		}
+		if r[0] == 0x0a {
+			continue
+		}
+		if r[0] == 1 {
+			return fmt.Errorf("message sync failed")
+		}
+		s.pending = true
+		if m, ok := protocol.Decode(r); ok {
+			if err := s.handle(m); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+func env(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func enabled(key string) bool {
+	v, err := strconv.ParseBool(env(key, "false"))
+	if err != nil {
+		log.Fatalf("invalid %s: %v", key, err)
+	}
+	return v
+}
+
+func main() {
+	b := bot{
+		channels: enabled("LOG_MESSAGES"),
+		direct:   enabled("LOG_DIRECT_MESSAGES"),
+		reply:    enabled("TEST_BOT"),
+		channel:  env("TEST_BOT_CHANNEL", "#test"),
+	}
+	if !b.channels && !b.direct && !b.reply {
+		log.Print("no features enabled")
+		return
+	}
+	var err error
+	b.cooldown, err = time.ParseDuration(env("TEST_BOT_COOLDOWN", "30s"))
+	if err != nil || b.cooldown <= 0 {
+		log.Fatal("TEST_BOT_COOLDOWN must be a positive duration")
+	}
+	addr := env("UPSTREAM", "127.0.0.1:5000")
+	for {
+		c, err := net.DialTimeout("tcp", addr, 10*time.Second)
+		if err == nil {
+			log.Printf("connected to %s", addr)
+			err = b.run(c)
+		}
+		log.Printf("%v, retrying in 5s", err)
+		time.Sleep(5 * time.Second)
+	}
+}

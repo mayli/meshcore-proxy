@@ -5,7 +5,7 @@ and the standard library. The Python proxy on `main` also supports serial,
 BLE, channel virtualization and decoded event logs.
 
 ```sh
-go build -o meshcore-mux .
+go build -o meshcore-mux ./cmd/meshcore-mux
 ./meshcore-mux -upstream 192.168.1.100:5000
 meshcore-cli --tcp 127.0.0.1:5000
 ```
@@ -39,7 +39,7 @@ Install or update from the repository root. These commands preserve an
 existing configuration.
 
 ```sh
-go build -o meshcore-mux .
+go build -o meshcore-mux ./cmd/meshcore-mux
 install -Dm755 meshcore-mux ~/.local/bin/meshcore-mux
 install -Dm644 systemd/meshcore-mux.service ~/.config/systemd/user/meshcore-mux.service
 config=~/.config/meshcore-mux/meshcore-mux.env
@@ -58,3 +58,48 @@ journalctl --user -u meshcore-mux.service -f
 
 After changing the environment file or updating the binary, run
 `systemctl --user restart meshcore-mux.service`.
+
+## Optional logger and test bot
+
+`meshcore-bot` runs as an independent TCP client. Point its `UPSTREAM` at
+the mux listener. It syncs on connection and on waiting notifications,
+even when no other client is online. This consumes queued messages on the
+radio, including direct messages when DM logging is disabled. Only clients
+connected at fetch time share those messages.
+
+```sh
+go build -o meshcore-bot ./cmd/meshcore-bot
+install -Dm755 meshcore-bot ~/.local/bin/meshcore-bot
+install -Dm644 systemd/meshcore-bot.service ~/.config/systemd/user/meshcore-bot.service
+config=~/.config/meshcore-bot/meshcore-bot.env
+test -e "$config" || install -Dm600 systemd/meshcore-bot.env.example "$config"
+systemctl --user daemon-reload
+```
+
+Edit `~/.config/meshcore-bot/meshcore-bot.env`. All features default to off.
+With none enabled the bot exits before opening a connection.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `UPSTREAM` | `127.0.0.1:5000` | Mux TCP address |
+| `LOG_MESSAGES` | `false` | Write channel text, sender, timestamp, path and available SNR to the journal |
+| `LOG_DIRECT_MESSAGES` | `false` | Write private text and sender key prefixes to the journal |
+| `TEST_BOT` | `false` | Transmit automatic replies, including for queued messages |
+| `TEST_BOT_CHANNEL` | `#test` | Exact name of an existing radio channel |
+| `TEST_BOT_COOLDOWN` | `30s` | Minimum time between reply attempts across all senders |
+
+The bot accepts plain channel messages such as `Alice: tEsT`, ignoring
+case and surrounding whitespace in the body. It checks the channel slot
+before sending and skips its own display name. Sender names are unauthenticated.
+A typical reply is `@Alice received! SNR 2.50dB, 2 hops`. The bot requests
+V3 frames for SNR and also understands legacy text frames. The radio's
+protocol version setting is shared with other clients.
+
+```sh
+systemctl --user enable --now meshcore-bot.service
+journalctl --user -u meshcore-bot.service -f
+```
+
+Use `systemctl --user restart meshcore-bot.service` after editing the config.
+For foreground channel logging only, run `LOG_MESSAGES=true ./meshcore-bot`
+with the default mux address.

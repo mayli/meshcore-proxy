@@ -1,0 +1,15 @@
+[Unit]
+Description=MeshCore message logger and test bot
+After=meshcore-mux.service
+
+[Service]
+Type=exec
+EnvironmentFile=%h/.config/meshcore-bot/meshcore-bot.env
+ExecStart=%h/.local/bin/meshcore-bot
+Restart=on-failure
+RestartPreventExitStatus=1
+RestartSec=5s
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

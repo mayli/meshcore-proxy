@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mayli/meshcore-proxy/internal/protocol"
 )
 
 type wire struct {
@@ -17,7 +19,7 @@ type wire struct {
 
 func (w wire) send(p ...byte) {
 	w.t.Helper()
-	if err := writeFrame(w, w.tx, p); err != nil {
+	if err := protocol.WriteFrame(w, w.tx, p); err != nil {
 		w.t.Fatal(err)
 	}
 }
@@ -25,7 +27,7 @@ func (w wire) send(p ...byte) {
 func (w wire) want(expected ...byte) {
 	w.t.Helper()
 	w.SetReadDeadline(time.Now().Add(2 * time.Second))
-	got, err := readFrame(w, '<'+'>'-w.tx)
+	got, err := protocol.ReadFrame(w, '<'+'>'-w.tx)
 	if err != nil || !bytes.Equal(got, expected) {
 		w.t.Fatalf("want %x, got %x (%v)", expected, got, err)
 	}
@@ -171,7 +173,7 @@ func TestTimeout(t *testing.T) {
 
 func TestFraming(t *testing.T) {
 	for _, data := range []string{">\x01\x00a", "<\x00\x00", "<\x02\x00a"} {
-		if _, err := readFrame(strings.NewReader(data), '<'); err == nil {
+		if _, err := protocol.ReadFrame(strings.NewReader(data), '<'); err == nil {
 			t.Fatalf("accepted %q", data)
 		}
 	}

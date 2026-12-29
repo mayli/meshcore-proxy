@@ -2,14 +2,14 @@
 package main
 
 import (
-	"encoding/binary"
 	"flag"
 	"fmt"
-	"io"
 	"log"
 	"net"
 	"os"
 	"time"
+
+	"github.com/mayli/meshcore-proxy/internal/protocol"
 )
 
 const (
@@ -21,27 +21,6 @@ const (
 	selfTelemetry = 0x8b
 	timeout       = 10 * time.Second
 )
-
-func readFrame(r io.Reader, direction byte) ([]byte, error) {
-	var h [3]byte
-	if _, err := io.ReadFull(r, h[:]); err != nil {
-		return nil, err
-	}
-	n := binary.LittleEndian.Uint16(h[1:])
-	if h[0] != direction || n == 0 {
-		return nil, fmt.Errorf("invalid frame header %x", h)
-	}
-	p := make([]byte, n)
-	_, err := io.ReadFull(r, p)
-	return p, err
-}
-
-func writeFrame(c net.Conn, direction byte, p []byte) error {
-	c.SetWriteDeadline(time.Now().Add(timeout))
-	frame := append([]byte{direction, byte(len(p)), byte(len(p) >> 8)}, p...)
-	_, err := c.Write(frame)
-	return err
-}
 
 type client struct {
 	net.Conn
@@ -57,7 +36,7 @@ type command struct {
 
 func (c *client) read(commands chan<- command, left chan<- *client, done <-chan struct{}) {
 	for {
-		p, err := readFrame(c, '<')
+		p, err := protocol.ReadFrame(c, '<')
 		if err != nil {
 			break
 		}
@@ -76,7 +55,7 @@ func (c *client) read(commands chan<- command, left chan<- *client, done <-chan 
 func (c *client) write() {
 	defer c.Close()
 	for p := range c.out {
-		if writeFrame(c, '>', p) != nil {
+		if protocol.WriteFrame(c, '>', p) != nil {
 			return
 		}
 	}
@@ -158,7 +137,7 @@ func session(radio net.Conn, incoming <-chan net.Conn, replyTimeout time.Duratio
 	failed := make(chan error, 1)
 	go func() {
 		for {
-			p, err := readFrame(radio, '>')
+			p, err := protocol.ReadFrame(radio, '>')
 			if err != nil {
 				failed <- err
 				return
@@ -214,7 +193,7 @@ func session(radio net.Conn, incoming <-chan net.Conn, replyTimeout time.Duratio
 				mayHaveMail = false // a push during sync must survive an empty reply
 			}
 			active = req
-			if err := writeFrame(radio, '<', active.data); err != nil {
+			if err := protocol.WriteFrame(radio, '<', active.data); err != nil {
 				return err
 			}
 			if active.data[0] == reboot {
