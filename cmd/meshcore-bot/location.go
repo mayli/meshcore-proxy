@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type point struct{ lat, lon float64 }
@@ -38,17 +39,24 @@ func (p point) miles(q point) float64 {
 	return 2 * radius * math.Asin(math.Sqrt(min(1, a)))
 }
 
-func (b *bot) testDistance(text string) (string, bool) {
+func (b *bot) testDistance(text, sender string, now time.Time) (string, bool) {
 	match := testMessage.FindStringSubmatch(strings.TrimSpace(text))
 	if match == nil {
 		return "", false
 	}
-	if from := parsePoint(match[1]); from != nil && b.location != nil {
-		distance := fmt.Sprintf("%.1f mi", b.location.miles(*from))
-		if b.distanceSuffix != "" {
-			distance += " " + b.distanceSuffix
-		}
-		return distance, true
+	if match[1] == "" {
+		return b.advertDistance(sender, now), true
 	}
-	return "N/A", true
+	if from := parsePoint(match[1]); from != nil && b.location != nil {
+		return b.distance(*from), true
+	}
+	return "", true
+}
+
+func (b *bot) distance(from point) string {
+	distance := fmt.Sprintf("%.1f mi", b.location.miles(from))
+	if b.distanceSuffix != "" {
+		distance += " " + b.distanceSuffix
+	}
+	return distance
 }

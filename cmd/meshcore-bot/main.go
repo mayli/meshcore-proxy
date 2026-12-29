@@ -19,6 +19,8 @@ import (
 
 type bot struct {
 	location                *point
+	advertTTL               time.Duration
+	adverts                 map[[32]byte]advert
 	distanceSuffix          string
 	from                    string
 	channels, direct, reply bool
@@ -60,7 +62,13 @@ func (b *bot) testReply(m protocol.Message, received time.Time, distance string)
 	if b.from != "" {
 		text += " from " + b.from
 	}
-	text += "! 🔁 " + m.Route() + " 📍 " + distance
+	text += "! 🔁 " + m.Route()
+	if distance != "" {
+		text += " 📍 " + distance
+	}
+	if m.SNR != nil {
+		text += fmt.Sprintf(" 📶 %+g dB", *m.SNR)
+	}
 	// Sender clocks have whole-second resolution and may be ahead of ours.
 	age := received.Sub(m.Time)
 	if m.Time.Unix() <= 0 || age < 0 {
@@ -91,7 +99,7 @@ func (s *session) handle(m protocol.Message) error {
 	sender := strings.TrimSpace(m.Sender)
 	validSender := sender != "" && len(sender) <= 32 && utf8.ValidString(sender) &&
 		strings.IndexFunc(sender, unicode.IsControl) < 0 && !strings.ContainsAny(sender, "]\u2028\u2029")
-	distance, isTest := s.testDistance(m.Text)
+	distance, isTest := s.testDistance(m.Text, sender, received)
 	candidate := s.reply && m.Type == 0 && validSender && !strings.EqualFold(sender, strings.TrimSpace(s.self)) &&
 		isTest && !received.Before(s.nextReply)
 	if !s.channels && !candidate {
@@ -237,6 +245,13 @@ func main() {
 	b.delay, err = time.ParseDuration(env("TEST_BOT_DELAY", "0s"))
 	if err != nil || b.delay < 0 || b.delay > 10*time.Second {
 		log.Fatal("TEST_BOT_DELAY must be between 0s and 10s")
+	}
+	b.advertTTL, err = time.ParseDuration(env("TEST_BOT_ADVERT_TTL", "0s"))
+	if err != nil || b.advertTTL < 0 {
+		log.Fatal("TEST_BOT_ADVERT_TTL must be a nonnegative duration")
+	}
+	if b.reply && b.location != nil && b.advertTTL > 0 {
+		b.adverts = make(map[[32]byte]advert)
 	}
 	addr := env("UPSTREAM", "127.0.0.1:5000")
 	for {

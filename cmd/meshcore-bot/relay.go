@@ -52,11 +52,14 @@ func (s *session) push(p []byte) {
 	if p[0] == 0x83 {
 		s.pending = true
 	}
-	if s.watch == "" {
+	if p[0] != 0x88 || (s.watch == "" && s.adverts == nil) {
 		return
 	}
 	pkt, ok := protocol.ParseRF(p)
-	if ok && pkt.Kind == 5 && pkt.Route <= 1 && pkt.Hops > 0 && pkt.ID() == s.watch {
+	if ok && pkt.Kind == 4 && s.adverts != nil {
+		s.remember(pkt.Payload, time.Now())
+	}
+	if s.watch != "" && ok && pkt.Kind == 5 && pkt.Route <= 1 && pkt.Hops > 0 && pkt.ID() == s.watch {
 		if s.expiry.Stop() {
 			log.Printf("heard test reply relayed hash=%s hops=%d path=%X", s.watch, pkt.Hops, pkt.Path)
 		}

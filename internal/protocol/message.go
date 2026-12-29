@@ -12,7 +12,7 @@ type Message struct {
 	Slot, Type, Path byte
 	Sender, Text     string
 	Time             time.Time
-	SNR              string
+	SNR              *float64
 }
 
 // Decode legacy and V3 text frames. Channel senders are display names,
@@ -27,7 +27,8 @@ func Decode(p []byte) (Message, bool) {
 	switch code {
 	case 7, 8:
 	case 0x10, 0x11:
-		m.SNR = fmt.Sprintf("%.2fdB", float64(int8(p[0]))/4)
+		snr := float64(int8(p[0])) / 4
+		m.SNR = &snr
 		p = p[3:]
 	default:
 		return m, false
@@ -77,8 +78,8 @@ func (m Message) Route() string {
 
 func (m Message) Signal() string {
 	path := m.Route()
-	if m.SNR != "" {
-		return "SNR " + m.SNR + ", " + path
+	if m.SNR != nil {
+		return fmt.Sprintf("SNR %.2fdB, %s", *m.SNR, path)
 	}
 	return path
 }

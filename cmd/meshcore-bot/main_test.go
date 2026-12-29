@@ -69,7 +69,7 @@ func TestBot(t *testing.T) {
 			channel[31] = 42 // unused bytes after the NUL may differ
 			send(channel...)
 			p := want(3, 0, 7)
-			if len(p) < 7 || string(p[7:]) != "📡 Copy @[Alice] from SJC! 🔁 2 hops 📍 69.1 mi" {
+			if len(p) < 7 || string(p[7:]) != "📡 Copy @[Alice] from SJC! 🔁 2 hops 📍 69.1 mi 📶 +2.5 dB" {
 				t.Fatal(p)
 			}
 			send(0)
@@ -89,17 +89,17 @@ func TestReply(t *testing.T) {
 		delay time.Duration
 		want  string
 	}{
-		{0x42, 2200 * time.Millisecond, "2 hops 📍 N/A ⏱️ ~2.2s"},
-		{1, -time.Second, "1 hop 📍 N/A"},
-		{0xff, 65 * time.Second, "direct 📍 N/A ⏱️ ~1m5s"},
+		{0x42, 2200 * time.Millisecond, "2 hops ⏱️ ~2.2s"},
+		{1, -time.Second, "1 hop"},
+		{0xff, 65 * time.Second, "direct ⏱️ ~1m5s"},
 	} {
 		m := protocol.Message{Sender: "Pollo Farmer", Path: tc.path, Time: sent}
 		b := bot{}
-		if got := b.testReply(m, sent.Add(tc.delay), "N/A"); got != "📡 Copy @[Pollo Farmer]! 🔁 "+tc.want {
+		if got := b.testReply(m, sent.Add(tc.delay), ""); got != "📡 Copy @[Pollo Farmer]! 🔁 "+tc.want {
 			t.Error(got)
 		}
 		b.from = "SJC"
-		if got := b.testReply(m, sent.Add(tc.delay), "N/A"); got != "📡 Copy @[Pollo Farmer] from SJC! 🔁 "+tc.want {
+		if got := b.testReply(m, sent.Add(tc.delay), ""); got != "📡 Copy @[Pollo Farmer] from SJC! 🔁 "+tc.want {
 			t.Error(got)
 		}
 	}
@@ -108,23 +108,23 @@ func TestReply(t *testing.T) {
 func TestDistance(t *testing.T) {
 	b := bot{location: parsePoint("0, 179.5")}
 	for _, tc := range []struct{ body, want string }{
-		{" Test ", "N/A"},
 		{"test 0,-179.5", "69.1 mi"},
 		{"TEST\n📍 0, 179.5", "0.0 mi"},
 		{"test geo:0,179.5", "0.0 mi"},
-		{"test GPS: 91,0", "N/A"},
 		{"testing 0,0", ""},
 		{"test 0,0 extra", ""},
 	} {
-		got, ok := b.testDistance(tc.body)
+		got, ok := b.testDistance(tc.body, "Alice", time.Now())
 		if got != tc.want || ok != (tc.want != "") {
 			t.Errorf("%q got %q %v", tc.body, got, ok)
 		}
 	}
 	b.distanceSuffix = "to SJC"
 	b.location = nil
-	if got, ok := b.testDistance("test 45,-90"); !ok || got != "N/A" {
-		t.Fatal(got)
+	for _, text := range []string{" Test ", "test GPS: 91,0", "test 45,-90"} {
+		if got, ok := b.testDistance(text, "Alice", time.Now()); !ok || got != "" {
+			t.Fatal(text, got)
+		}
 	}
 	for _, bad := range []string{"NaN,0", "0,181", "-91,2", "0", "1,2,3"} {
 		if parsePoint(bad) != nil {
@@ -142,7 +142,7 @@ func TestRelay(t *testing.T) {
 	if id != "139A9E1031693E97" {
 		t.Fatal(id)
 	}
-	s := session{}
+	s := session{bot: &bot{}}
 	s.track(id)
 	defer s.expiry.Stop()
 	payload, _ := hex.DecodeString("be19599e48001f9c1303d0bfc74dd75f0044a95da783a8792711558f3ce7b440adabe9")

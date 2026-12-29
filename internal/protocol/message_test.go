@@ -32,7 +32,7 @@ func TestDecode(t *testing.T) {
 		if !direct && (m.Sender != "Alice" || m.Slot != 4 || m.Path&63 != 2) {
 			t.Fatal(m)
 		}
-		if code >= 0x10 && m.SNR != "-1.75dB" {
+		if code >= 0x10 && (m.SNR == nil || *m.SNR != -1.75) {
 			t.Fatal(m)
 		}
 	}

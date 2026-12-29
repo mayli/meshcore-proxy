@@ -87,25 +87,37 @@ With none enabled the bot exits before opening a connection.
 | `TEST_BOT` | `false` | Transmit automatic replies, including for queued messages |
 | `TEST_BOT_CHANNEL` | `#test` | Exact name of an existing radio channel |
 | `TEST_BOT_LOCATION` | unset | Optional bot latitude,longitude in decimal degrees for distance replies |
+| `TEST_BOT_ADVERT_TTL` | `0s` | Maximum signed advert age for distance lookup. Use `24h` to enable or `0s` to disable. |
 | `TEST_BOT_FROM` | unset | Origin label on every reply, e.g. `SJC` gives `📡 Copy @[Alice] from SJC!` even without GPS. |
-| `TEST_BOT_DISTANCE_SUFFIX` | unset | Text after a measured distance, e.g. `"to SJC"` gives `📍 4.3 mi to SJC`. Omitted for `N/A`. |
+| `TEST_BOT_DISTANCE_SUFFIX` | unset | Text after a measured distance, e.g. `"to SJC"` gives `📍 4.3 mi to SJC`. Omitted when distance is unknown. |
 | `TEST_BOT_DELAY` | `0s` | Randomize the delay between this duration and twice its value. For example, `2s` waits 2–4 seconds. Maximum setting is `10s`. |
 | `TEST_BOT_COOLDOWN` | `30s` | Minimum time between reply attempts across all senders |
 
 The bot accepts plain channel messages such as `Alice: tEsT`, ignoring
 case and surrounding whitespace in the body. It checks the channel slot
 before sending and skips its own display name. Sender names are unauthenticated.
-A typical reply is `📡 Copy @[Pollo Farmer]! 🔁 2 hops 📍 N/A ⏱️ ~2.2s`.
+A typical reply is `📡 Copy @[Pollo Farmer]! 🔁 2 hops 📶 +11.5 dB ⏱️ ~2.2s`.
 Include GPS in the message body, e.g. `test 40.7128,-74.0060`. The pair can
 also follow a newline or a `📍`, `GPS:` or `geo:` marker after `test`. With
-both locations available, the bot replaces `📍 N/A` with the great-circle
-distance in miles rounded to one decimal. It never sends its coordinates,
+both locations available, the bot includes the great-circle distance
+rounded to one decimal, e.g. `📍 4.3 mi` before the signal reading. It never sends its coordinates,
 but repeated distance queries can reveal its approximate location. Channel
 logging includes the sender's original text, including any GPS coordinates.
+
+With `TEST_BOT_ADVERT_TTL` enabled and a bot location set, a bare `test`
+uses the last signed advert for a unique, exact sender name. This is an
+estimate because the name in a channel message is unauthenticated and
+the sender may have moved. Coordinates in a test take precedence.
+A newer advert without GPS clears the previous distance. Unknown, expired
+and ambiguous distances are omitted. The bot passively listens for adverts
+without syncing contacts. It keeps up to 2,048 public keys, names, advert
+timestamps and rounded distances in memory. Restarting clears the cache.
+
 The channel frame supplies a hop count but no repeater IDs.
 The estimate measures message age at the bot, including queue delay and
 clock differences. Sender timestamps have one-second resolution. Missing
-or future timestamps omit the timer. SNR remains in the logs. The bot requests
+or future timestamps omit the timer. SNR describes the last RF hop and
+appears only when the message includes it. The bot requests
 V3 frames for SNR and also understands legacy text frames. The radio's
 protocol version setting is shared with other clients.
 
