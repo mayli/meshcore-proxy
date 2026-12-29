@@ -18,6 +18,7 @@ import (
 type bot struct {
 	location                *point
 	distanceSuffix          string
+	from                    string
 	channels, direct, reply bool
 	channel                 string
 	cooldown                time.Duration
@@ -52,8 +53,12 @@ func (s *session) request(p ...byte) ([]byte, error) {
 	}
 }
 
-func testReply(m protocol.Message, received time.Time, distance string) string {
-	text := "📡 Copy @[" + strings.TrimSpace(m.Sender) + "]! 🔁 " + m.Route() + " 📍 " + distance
+func (b *bot) testReply(m protocol.Message, received time.Time, distance string) string {
+	text := "📡 Copy @[" + strings.TrimSpace(m.Sender) + "]"
+	if b.from != "" {
+		text += " from " + b.from
+	}
+	text += "! 🔁 " + m.Route() + " 📍 " + distance
 	// Sender clocks have whole-second resolution and may be ahead of ours.
 	age := received.Sub(m.Time)
 	if m.Time.Unix() <= 0 || age < 0 {
@@ -98,7 +103,7 @@ func (s *session) handle(m protocol.Message) error {
 	}
 	now := time.Now()
 	s.nextReply = now.Add(s.cooldown)
-	text := testReply(m, received, distance)
+	text := s.testReply(m, received, distance)
 	r, err = s.request(protocol.ChannelText(m.Slot, text, now)...)
 	if err != nil {
 		return err
@@ -184,6 +189,7 @@ func main() {
 		direct:         enabled("LOG_DIRECT_MESSAGES"),
 		reply:          enabled("TEST_BOT"),
 		channel:        env("TEST_BOT_CHANNEL", "#test"),
+		from:           strings.Join(strings.Fields(os.Getenv("TEST_BOT_FROM")), " "),
 		distanceSuffix: strings.Join(strings.Fields(os.Getenv("TEST_BOT_DISTANCE_SUFFIX")), " "),
 	}
 	if !b.channels && !b.direct && !b.reply {

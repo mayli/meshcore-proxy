@@ -17,7 +17,7 @@ func TestBot(t *testing.T) {
 	log.SetOutput(&logs)
 	radio, conn := net.Pipe()
 	done := make(chan error, 1)
-	b := bot{location: &point{0, 0}, distanceSuffix: "to SJC", channel: "#test", reply: true, channels: true, cooldown: time.Minute}
+	b := bot{location: &point{0, 0}, from: "SJC", channel: "#test", reply: true, channels: true, cooldown: time.Minute}
 	go func() { done <- b.run(conn) }()
 	defer func() { radio.Close(); <-done }()
 	want := func(prefix ...byte) []byte {
@@ -65,7 +65,7 @@ func TestBot(t *testing.T) {
 		send(channel...)
 		if tc.reply {
 			p := want(3, 0, 7)
-			if len(p) < 7 || string(p[7:]) != "📡 Copy @[Alice]! 🔁 2 hops 📍 69.1 mi to SJC" {
+			if len(p) < 7 || string(p[7:]) != "📡 Copy @[Alice] from SJC! 🔁 2 hops 📍 69.1 mi" {
 				t.Fatal(p)
 			}
 			send(0)
@@ -90,7 +90,12 @@ func TestReply(t *testing.T) {
 		{0xff, 65 * time.Second, "direct 📍 N/A ⏱️ ~1m5s"},
 	} {
 		m := protocol.Message{Sender: "Pollo Farmer", Path: tc.path, Time: sent}
-		if got := testReply(m, sent.Add(tc.delay), "N/A"); got != "📡 Copy @[Pollo Farmer]! 🔁 "+tc.want {
+		b := bot{}
+		if got := b.testReply(m, sent.Add(tc.delay), "N/A"); got != "📡 Copy @[Pollo Farmer]! 🔁 "+tc.want {
+			t.Error(got)
+		}
+		b.from = "SJC"
+		if got := b.testReply(m, sent.Add(tc.delay), "N/A"); got != "📡 Copy @[Pollo Farmer] from SJC! 🔁 "+tc.want {
 			t.Error(got)
 		}
 	}

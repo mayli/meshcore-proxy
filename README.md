@@ -87,6 +87,7 @@ With none enabled the bot exits before opening a connection.
 | `TEST_BOT` | `false` | Transmit automatic replies, including for queued messages |
 | `TEST_BOT_CHANNEL` | `#test` | Exact name of an existing radio channel |
 | `TEST_BOT_LOCATION` | unset | Optional bot latitude,longitude in decimal degrees for distance replies |
+| `TEST_BOT_FROM` | unset | Origin label on every reply, e.g. `SJC` gives `📡 Copy @[Alice] from SJC!` even without GPS. |
 | `TEST_BOT_DISTANCE_SUFFIX` | unset | Text after a measured distance, e.g. `"to SJC"` gives `📍 4.3 mi to SJC`. Omitted for `N/A`. |
 | `TEST_BOT_COOLDOWN` | `30s` | Minimum time between reply attempts across all senders |
 
