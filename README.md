@@ -32,3 +32,29 @@ Clients share the radio's settings and channel slots.
   must reconnect. This prevents late replies from crossing sessions.
 
 Run `go test -race ./...` for simulated radio and client tests.
+
+## systemd user service
+
+Install or update from the repository root. These commands preserve an
+existing configuration.
+
+```sh
+go build -o meshcore-mux .
+install -Dm755 meshcore-mux ~/.local/bin/meshcore-mux
+install -Dm644 systemd/meshcore-mux.service ~/.config/systemd/user/meshcore-mux.service
+config=~/.config/meshcore-mux/meshcore-mux.env
+test -e "$config" || install -Dm600 systemd/meshcore-mux.env.example "$config"
+systemctl --user daemon-reload
+```
+
+Set `UPSTREAM` in `~/.config/meshcore-mux/meshcore-mux.env` to the radio's
+`host:port`. Keep `LISTEN=127.0.0.1:5000` for local clients only. Then start
+the service and enable it for future logins.
+
+```sh
+systemctl --user enable --now meshcore-mux.service
+journalctl --user -u meshcore-mux.service -f
+```
+
+After changing the environment file or updating the binary, run
+`systemctl --user restart meshcore-mux.service`.

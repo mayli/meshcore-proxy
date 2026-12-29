@@ -1,0 +1,14 @@
+[Unit]
+Description=MeshCore TCP multiplexer
+
+[Service]
+Type=exec
+EnvironmentFile=%h/.config/meshcore-mux/meshcore-mux.env
+ExecStart=%h/.local/bin/meshcore-mux -upstream ${UPSTREAM} -listen ${LISTEN}
+Restart=on-failure
+RestartPreventExitStatus=2
+RestartSec=5s
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
