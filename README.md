@@ -142,6 +142,10 @@ No local relay can also mean the radio missed a repeat. There are no
 automatic retransmissions. Other clients on the same mux do not receive
 a copy of locally sent channel text.
 
+**TODO** Consider one opt-in retry if the bot hears no matching relay.
+Reuse the original message and timestamp so the packet hash stays the same.
+Keep single-send replies as the default.
+
 ## Optional LetsMesh observer
 
 `meshcore-observer` connects to the mux as an independent TCP client. It
